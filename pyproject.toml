@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "astro_rig_manager"
+version = "0.1.0"
+description = "Ordered start, readiness checks and supervision of astrophotography rig components"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = ["psutil>=5.9", "PyYAML>=6.0"]
+
+[project.scripts]
+astro-rig-manager = "astro_rig_manager.cli:main"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0",
+    "pytest-cov>=4.0",
+    "black>=23.0",
+    "flake8>=6.0",
+    "mypy>=1.11",
+    "types-psutil",
+    "types-PyYAML",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["astro_rig_manager*"]
+
+[tool.mypy]
+strict = true

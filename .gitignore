@@ -1,3 +1,11 @@
 .tmp-*/
 *.local
 .env
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.coverage
+.mypy_cache/
+.venv/
+config.yaml
+config.json
