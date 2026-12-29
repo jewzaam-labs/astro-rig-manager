@@ -171,3 +171,15 @@ def test_messages_go_to_logging(monkeypatch, caplog, capsys) -> None:
         assert phd2.run("p", "x") == 0
     assert "PHD2 is ready with equipment connected" in caplog.text
     assert capsys.readouterr().out == ""
+
+
+def test_disconnect_failure_logged_and_ignored(monkeypatch, caplog) -> None:
+    class G(OkGuider):
+        def Disconnect(self):
+            raise RuntimeError("x")
+
+    install(monkeypatch, G)
+    monkeypatch.setattr(phd2, "is_phd2_running", lambda p: True)
+    monkeypatch.setattr(phd2, "wait_for_phd2_server", lambda *a, **k: True)
+    assert phd2.run("p", "x") == 0
+    assert "Disconnect failed: RuntimeError" in caplog.text

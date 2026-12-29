@@ -12,10 +12,12 @@ Reproduces `all-metrics-<rig>.bat` step by step from a config file: same order, 
 continue after any failure, no readiness checks, no restarts, no metrics endpoint.
 
 1. `cp config.example.yaml <private path>` and edit. The file is never created automatically.
+   Keep the real config outside the repo: it holds the scheduler-DB share URL, which is a secret.
+   `.gitignore` blocks `config*.yaml|yml|json` except `config.example.yaml` as a second guard.
 2. `astro-rig-manager --config <file>` runs the steps (path can come from `ASTRO_RIG_MANAGER_CONFIG`).
    Like the bat it never exits non-zero: a missing or unreadable config is logged and nothing runs;
    an invalid step is logged and skipped, the rest runs. `--check` only validates (exit 1 on errors, including a missing or unreadable file).
-   `${VAR}` is expanded; unknown variables stay as written.
+   `${VAR}` is expanded at load; an unset variable is a config error naming it (that step is skipped).
    `wait` is like `timeout /t`: on a Windows console a keypress ends it early; with no console it is a plain sleep.
    Log backup on demand: `astro-rig-manager sync-logs --config <file>` runs the body of the config's
    `loop` step once (same commands and destinations, waits and nested `loop` steps skipped) and exits 1 if there is nothing to sync (no config, or no `loop` step); a normal run always exits 0. It is a separate

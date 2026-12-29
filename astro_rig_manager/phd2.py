@@ -154,7 +154,7 @@ def run(
         try:
             if hasattr(guider, "Disconnect"):
                 guider.Disconnect()
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"PHD2 Disconnect failed: {type(e).__name__}")
     logger.info("PHD2 is ready with equipment connected")
     return 0

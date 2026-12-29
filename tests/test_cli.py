@@ -74,3 +74,17 @@ def test_sync_logs_nonzero_when_nothing_synced(tmp_path, monkeypatch) -> None:
     assert main(["sync-logs", "--config", str(tmp_path / "none.yaml")]) == 1
     monkeypatch.setattr(cli.Runner, "run", lambda self, s: None)
     assert main(["--config", str(f)]) == 0
+
+
+def test_unset_var_skipped_and_check_fails(tmp_path, monkeypatch) -> None:
+    monkeypatch.delenv("NOPE_UNSET", raising=False)
+    f = tmp_path / "c.yaml"
+    f.write_text(
+        "steps:\n- {type: run, command: 'x ${NOPE_UNSET}'}\n"
+        "- {type: wait, seconds: 0}\n"
+    )
+    assert main(["--config", str(f), "--check"]) == 1
+    seen = []
+    monkeypatch.setattr(cli.Runner, "run", lambda self, s: seen.append(s))
+    assert main(["--config", str(f)]) == 0
+    assert [x["type"] for x in seen[0]] == ["wait"]
