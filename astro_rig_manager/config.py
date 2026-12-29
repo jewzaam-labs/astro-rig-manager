@@ -39,6 +39,24 @@ def _req_str(errs: list[str], where: str, s: dict[str, Any], key: str) -> None:
         errs.append(f"{where}.{key}: required, a non-empty string")
 
 
+_DB_KEYS = (
+    "url",
+    "download_path",
+    "download_filename",
+    "local_db_path",
+    "sql_query_numeric",
+)
+
+
+def _schedulerdb(errs: list[str], where: str, c: dict[str, Any]) -> None:
+    for k in _DB_KEYS:
+        _req_str(errs, where, c, k)
+    for k in ("max_retries", "retry_delay_seconds"):
+        v = c.get(k)
+        if k in c and (isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0):
+            errs.append(f"{where}.{k}: must be a number >= 0")
+
+
 def _nina(errs: list[str], where: str, s: dict[str, Any]) -> None:
     _req_str(errs, where, s, "skip_if_running")
     progs = s.get("programs")
@@ -55,6 +73,10 @@ def _nina(errs: list[str], where: str, s: dict[str, Any]) -> None:
                 _str_list(errs, f"{w}.args", p["args"])
         elif not isinstance(p["schedulerdb"], dict):
             errs.append(f"{w}.schedulerdb: must be a mapping")
+        else:
+            _schedulerdb(errs, f"{w}.schedulerdb", p["schedulerdb"])
+        if "foreground" in p and not isinstance(p["foreground"], bool):
+            errs.append(f"{w}.foreground: must be true or false")
 
 
 def _check(errs: list[str], where: str, s: Any) -> None:
@@ -82,6 +104,15 @@ def _check(errs: list[str], where: str, s: Any) -> None:
         else:
             for i, x in enumerate(sub):
                 _check(errs, f"{where}.steps[{i}]", x)
+            if not any(
+                isinstance(x, dict)
+                and x.get("type") == "wait"
+                and isinstance(x.get("seconds"), (int, float))
+                and not isinstance(x.get("seconds"), bool)
+                and x["seconds"] > 0
+                for x in sub
+            ):
+                errs.append(f"{where}.steps: needs a 'wait' step with seconds > 0")
     else:
         errs.append(
             f"{where}.type: must be one of " "phd2, nina, wait, spawn, run, mkdir, loop"

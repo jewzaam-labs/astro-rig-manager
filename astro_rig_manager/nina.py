@@ -51,8 +51,9 @@ def run_schedulerdb(cfg: dict[str, Any]) -> bool:
     except SystemExit as e:
         code = e.code if isinstance(e.code, int) else 1
     except Exception as e:
-        logger.error(f"Error starting program: {type(e).__name__}")
-        return False
+        # Like a crashed copy-schedulerdb.py: warn and carry on to NINA.
+        logger.warning(f"Program exited with return code 1 ({type(e).__name__})")
+        return True
     if code != 0:
         logger.warning(f"Program exited with return code {code}")
     return True

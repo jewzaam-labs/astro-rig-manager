@@ -22,15 +22,25 @@ from urllib.parse import urlparse
 logger = logging.getLogger(__name__)
 
 
+def _origin(url):
+    u = urlparse(url)
+    port = u.port or {"http": 80, "https": 443}.get(u.scheme)
+    return (u.scheme, (u.hostname or "").lower(), port)
+
+
 class _StripHeadersOnCrossHost(urllib.request.HTTPRedirectHandler):
-    """Drop the configured headers when a redirect leaves the original host."""
+    """Drop the configured headers when a redirect changes scheme, host or port,
+    or goes to a non-https URL."""
 
     def __init__(self, headers):
         self._names = [h.capitalize() for h in headers]
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
-        if new is not None and urlparse(newurl).netloc != urlparse(req.full_url).netloc:
+        if new is not None and (
+            _origin(newurl) != _origin(req.full_url)
+            or not newurl.startswith("https://")
+        ):
             for n in self._names:
                 new.remove_header(n)
         return new
