@@ -11,6 +11,7 @@ def step(*progs):
 def test_running_skips_everything_case_insensitive(monkeypatch) -> None:
     class R:
         stdout = "xx nina.EXE 12"
+        returncode = 0
 
     monkeypatch.setattr(nina.subprocess, "run", lambda *a, **k: R())
     called = []
@@ -22,6 +23,7 @@ def test_running_skips_everything_case_insensitive(monkeypatch) -> None:
 def test_not_running_runs_in_order_and_continues_after_db_failure(monkeypatch) -> None:
     class R:
         stdout = ""
+        returncode = 0
 
     monkeypatch.setattr(nina.subprocess, "run", lambda *a, **k: R())
     order = []
@@ -131,3 +133,13 @@ def test_schedulerdb_bare_exit_is_success(monkeypatch, caplog) -> None:
     )
     assert nina.run_schedulerdb({})
     assert "return code" not in caplog.text
+
+
+def test_tasklist_failure_is_logged_and_not_running(monkeypatch, caplog) -> None:
+    class R:
+        stdout = ""
+        returncode = 1
+
+    monkeypatch.setattr(nina.subprocess, "run", lambda *a, **k: R())
+    assert not nina.is_program_running("NINA.exe")
+    assert "tasklist exited with return code 1" in caplog.text

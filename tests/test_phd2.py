@@ -136,6 +136,7 @@ def test_start_phd2_missing_exe(tmp_path) -> None:
 def test_is_running_substring_semantics(monkeypatch) -> None:
     class R:
         stdout = "phd2.exe 123"
+        returncode = 0
 
     monkeypatch.setattr(phd2.subprocess, "run", lambda *a, **k: R())
     assert not phd2.is_phd2_running("C:/x/PHD2.exe")  # case-sensitive, as before
@@ -183,3 +184,13 @@ def test_disconnect_failure_logged_and_ignored(monkeypatch, caplog) -> None:
     monkeypatch.setattr(phd2, "wait_for_phd2_server", lambda *a, **k: True)
     assert phd2.run("p", "x") == 0
     assert "Disconnect failed: RuntimeError" in caplog.text
+
+
+def test_tasklist_failure_is_logged_and_not_running(monkeypatch, caplog) -> None:
+    class R:
+        stdout = ""
+        returncode = 1
+
+    monkeypatch.setattr(phd2.subprocess, "run", lambda *a, **k: R())
+    assert not phd2.is_phd2_running("C:/x/PHD2.exe")
+    assert "tasklist exited with return code 1" in caplog.text

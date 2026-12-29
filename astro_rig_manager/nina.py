@@ -25,6 +25,8 @@ def is_program_running(process_name: str) -> bool:
         result = subprocess.run(
             ["tasklist"], capture_output=True, text=True, check=False
         )
+        if result.returncode != 0:
+            logger.warning(f"tasklist exited with return code {result.returncode}")
         return process_name.lower() in result.stdout.lower()
     except Exception as e:
         logger.error(f"Error checking if program is running: {e}")
