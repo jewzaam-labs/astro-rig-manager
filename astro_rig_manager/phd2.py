@@ -23,6 +23,8 @@ def is_phd2_running(phd2_path: str) -> bool:
             text=True,
             check=False,
         )
+        if result.returncode != 0:
+            logger.warning(f"tasklist exited with return code {result.returncode}")
         return exe_name in result.stdout
     except Exception as e:
         logger.error(f"Error checking if PHD2 is running: {e}")

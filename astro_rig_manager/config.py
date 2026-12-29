@@ -85,6 +85,9 @@ def _nina(errs: list[str], where: str, s: dict[str, Any]) -> None:
         if not isinstance(p, dict) or not ("path" in p or "schedulerdb" in p):
             errs.append(f"{w}: must be a mapping with 'path' or 'schedulerdb'")
             continue
+        if "path" in p and "schedulerdb" in p:
+            errs.append(f"{w}: use exactly one of 'path' or 'schedulerdb'")
+            continue
         if "path" in p:
             _req_str(errs, w, p, "path")
             if "args" in p:

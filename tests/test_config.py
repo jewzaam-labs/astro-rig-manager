@@ -209,3 +209,19 @@ def test_unset_var_names_variable_and_skips_step(monkeypatch) -> None:
     steps, errs = parse(d)
     assert [s["type"] for s in steps] == ["wait"]
     assert errs == ["steps[0]: environment variable NOPE_UNSET is not set"]
+
+
+def test_nina_program_with_both_path_and_schedulerdb_rejected() -> None:
+    d = {
+        "steps": [
+            {
+                "type": "nina",
+                "skip_if_running": "N",
+                "programs": [{"path": "x", "schedulerdb": DB}],
+            },
+            {"type": "wait", "seconds": 1},
+        ]
+    }
+    steps, errs = parse(d)
+    assert [s["type"] for s in steps] == ["wait"]
+    assert len(errs) == 1 and "exactly one of" in errs[0]
