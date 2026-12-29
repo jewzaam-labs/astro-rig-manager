@@ -1,0 +1,45 @@
+// Credential-free template. Per-rig values come from environment variables
+// set on the rig (see README):
+//   RIG_HOST             host label, e.g. selya (lower case)
+//   RIG_REMOTE_WRITE_URL Prometheus remote-write URL
+// No auth is configured. Add an endpoint auth block on the client if needed.
+
+prometheus.scrape "prometheus" {
+  // Same job label and instance=localhost:<port> as the old local Prometheus.
+  job_name        = "prometheus"
+  scrape_interval = "15s"
+
+  targets = [
+    // Old / unused, kept for reference:
+    // { "__address__" = "localhost:8000" }, // ascom
+    // { "__address__" = "localhost:8001" }, // phd2 (old)
+    // { "__address__" = "localhost:8003" }, // autofocus
+    // { "__address__" = "localhost:8004" }, // DDNS
+    { "__address__" = "localhost:8002" },  // nina
+    { "__address__" = "localhost:8011" },  // alpaca
+    { "__address__" = "localhost:8012" },  // phd2
+    { "__address__" = "localhost:9182" },  // windows_exporter
+  ]
+
+  forward_to = [prometheus.relabel.keep.receiver]
+}
+
+prometheus.relabel "keep" {
+  rule {
+    action        = "keep"
+    source_labels = ["__name__"]
+    regex         = "(alpaca|phd2|nina|windows_cpu_time_total|windows_thermalzone_temperature_celsius|windows_thermalzone_percent_passive_limit).*"
+  }
+
+  forward_to = [prometheus.remote_write.k3s.receiver]
+}
+
+prometheus.remote_write "k3s" {
+  external_labels = {
+    host = string.to_lower(sys.env("RIG_HOST")),
+  }
+
+  endpoint {
+    url = sys.env("RIG_REMOTE_WRITE_URL")
+  }
+}
