@@ -1,16 +1,41 @@
+import logging
+
 from astro_rig_manager import cli
 from astro_rig_manager.cli import main
 
 
-def test_no_config_exit_nonzero(monkeypatch, capsys) -> None:
+def test_no_config_exit_zero_and_logged(monkeypatch, caplog) -> None:
     monkeypatch.delenv("ASTRO_RIG_MANAGER_CONFIG", raising=False)
-    assert main([]) == 2
-    assert "--config" in capsys.readouterr().err
+    ran = []
+    monkeypatch.setattr(cli.Runner, "run", lambda self, s: ran.append(s))
+    with caplog.at_level(logging.ERROR):
+        assert main([]) == 0
+    assert "--config" in caplog.text and ran == []
 
 
-def test_missing_file_exit_nonzero(tmp_path, capsys) -> None:
-    assert main(["--config", str(tmp_path / "x.yaml")]) == 2
-    assert "config.example.yaml" in capsys.readouterr().err
+def test_missing_file_exit_zero_runs_nothing(tmp_path, monkeypatch, caplog) -> None:
+    ran = []
+    monkeypatch.setattr(cli.Runner, "run", lambda self, s: ran.append(s))
+    assert main(["--config", str(tmp_path / "x.yaml")]) == 0
+    assert "config.example.yaml" in caplog.text and ran == []
+
+
+def test_unreadable_config_exit_zero(tmp_path, monkeypatch) -> None:
+    f = tmp_path / "c.yaml"
+    f.write_text("steps: [")
+    ran = []
+    monkeypatch.setattr(cli.Runner, "run", lambda self, s: ran.append(s))
+    assert main(["--config", str(f)]) == 0 and ran == []
+
+
+def test_invalid_step_skipped_rest_runs(tmp_path, monkeypatch, caplog) -> None:
+    f = tmp_path / "c.yaml"
+    f.write_text("steps:\n- {type: bogus}\n- {type: wait, seconds: 0}\n")
+    seen = []
+    monkeypatch.setattr(cli.Runner, "run", lambda self, s: seen.append(s))
+    assert main(["--config", str(f)]) == 0
+    assert [x["type"] for x in seen[0]] == ["wait"] and "step skipped" in caplog.text
+    assert main(["--config", str(f), "--check"]) == 1
 
 
 def test_check_and_run(tmp_path, monkeypatch) -> None:
@@ -21,3 +46,13 @@ def test_check_and_run(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(cli.Runner, "run", lambda self, steps: seen.append(steps))
     assert main(["--config", str(f)]) == 0
     assert seen[0][0]["type"] == "wait"
+
+
+def test_sync_logs_command(tmp_path, monkeypatch) -> None:
+    f = tmp_path / "c.yaml"
+    f.write_text("steps:\n- {type: loop, steps: [{type: run, command: x}]}\n")
+    got = []
+    monkeypatch.setattr(cli.Runner, "sync_logs", lambda self, s: got.append(s))
+    monkeypatch.setattr(cli.Runner, "run", lambda self, s: got.append("RUN"))
+    assert main(["sync-logs", "--config", str(f)]) == 0
+    assert len(got) == 1 and got[0][0]["type"] == "loop"

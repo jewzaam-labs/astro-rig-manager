@@ -23,7 +23,7 @@ def good() -> dict:
 
 
 def test_valid() -> None:
-    assert len(parse(good())) == 6
+    assert len(parse(good())[0]) == 6 and parse(good())[1] == []
 
 
 def test_all_errors_listed() -> None:
@@ -34,9 +34,9 @@ def test_all_errors_listed() -> None:
     d["steps"][3] = {"type": "bogus"}
     d["steps"][4] = {"type": "mkdir", "paths": "a"}
     d["steps"][5]["steps"] = [{"type": "run"}]
-    with pytest.raises(ConfigError) as e:
-        parse(d)
-    m = str(e.value)
+    steps, errs = parse(d)
+    assert steps == []
+    m = "\n".join(errs)
     for s in (
         "path",
         "profile",
@@ -51,22 +51,23 @@ def test_all_errors_listed() -> None:
 
 
 def test_structure_errors() -> None:
-    for bad in ([], {"steps": 1}, {"steps": [1]}):
+    for bad in ([], {"steps": 1}):
         with pytest.raises(ConfigError):
             parse(bad)
+    assert parse({"steps": [1]}) == ([], ["steps[0]: must be a mapping"])
     d = good()
     d["steps"][2]["programs"] = []
     d["steps"][5]["steps"] = []
     d["steps"][2]["skip_if_running"] = ""
-    with pytest.raises(ConfigError):
-        parse(d)
+    steps, errs = parse(d)
+    assert len(errs) == 3 and len(steps) == 4  # bad steps dropped, rest kept
 
 
 def test_env_expansion_and_unset_left_as_is(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("RIGX", "/data")
     monkeypatch.delenv("NOPE_UNSET", raising=False)
     d = {"steps": [{"type": "run", "command": "${RIGX}/a ${NOPE_UNSET}"}]}
-    assert parse(d)[0]["command"] == "/data/a ${NOPE_UNSET}"
+    assert parse(d)[0][0]["command"] == "/data/a ${NOPE_UNSET}"
 
 
 def test_missing_file_names_fix(tmp_path) -> None:
@@ -78,16 +79,17 @@ def test_missing_file_names_fix(tmp_path) -> None:
 def test_load_yaml_and_json(tmp_path) -> None:
     y = tmp_path / "c.yaml"
     y.write_text("steps:\n- {type: wait, seconds: 1}\n")
-    assert load(y)[0]["seconds"] == 1
+    assert load(y)[0][0]["seconds"] == 1
     j = tmp_path / "c.json"
     j.write_text(json.dumps(good()))
-    assert len(load(j)) == 6
+    assert len(load(j)[0]) == 6
     j.write_text("{")
     with pytest.raises(ConfigError, match="cannot read"):
         load(j)
 
 
 def test_example_config_valid() -> None:
-    steps = load("config.example.yaml")
+    steps, errs = load("config.example.yaml")
+    assert errs == []
     assert [s["type"] for s in steps][:3] == ["phd2", "wait", "nina"]
     assert steps[-1]["type"] == "loop"
