@@ -118,3 +118,16 @@ def test_schedulerdb_unexpected_error_continues(monkeypatch) -> None:
 
     monkeypatch.setattr(nina, "DatabaseSync", boom)
     assert nina.run_schedulerdb({})
+
+
+def test_schedulerdb_bare_exit_is_success(monkeypatch, caplog) -> None:
+    def bare(cfg):
+        raise SystemExit
+
+    monkeypatch.setattr(
+        nina,
+        "DatabaseSync",
+        lambda cfg: type("S", (), {"sync_databases": lambda s: bare(cfg)})(),
+    )
+    assert nina.run_schedulerdb({})
+    assert "return code" not in caplog.text
