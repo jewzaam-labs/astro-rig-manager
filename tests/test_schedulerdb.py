@@ -119,3 +119,75 @@ def test_bad_query_result_exits(env):
     cfg["sql_query_numeric"] = "SELECT 1 UNION SELECT 2"
     with pytest.raises(SystemExit):
         DatabaseSync(cfg).sync_databases()
+
+
+def test_download_logs_hide_url(tmp_path, monkeypatch, caplog) -> None:
+    import urllib.error
+    import urllib.request
+
+    url = "https://secret.example/share?key=ABC"
+    cfg = {
+        "url": url,
+        "download_path": str(tmp_path),
+        "download_filename": "d",
+        "local_db_path": str(tmp_path / "l"),
+        "sql_query_numeric": "select 1",
+        "max_retries": 1,
+        "retry_delay_seconds": 0,
+    }
+    for exc in (
+        urllib.error.URLError(OSError("getaddrinfo secret.example")),
+        urllib.error.HTTPError(url, 403, "Forbidden", {}, None),
+        ValueError(url),
+    ):
+
+        def boom(u, f, exc=exc):
+            raise exc
+
+        monkeypatch.setattr(urllib.request, "urlretrieve", boom)
+        caplog.clear()
+        with pytest.raises(SystemExit):
+            DatabaseSync(cfg).download_database()
+        assert "secret" not in caplog.text and "ABC" not in caplog.text
+    assert "HTTP 403" in caplog.text or "ValueError" in caplog.text
+
+
+def test_redirect_strips_headers_cross_host_only() -> None:
+    import urllib.request
+
+    h = schedulerdb._StripHeadersOnCrossHost({"Authorization": "x", "x-key": "y"})
+    req = urllib.request.Request(
+        "https://a.example/p", headers={"Authorization": "x", "x-key": "y"}
+    )
+    same = h.redirect_request(req, None, 302, "F", {}, "https://a.example/q")
+    other = h.redirect_request(req, None, 302, "F", {}, "https://b.example/q")
+    assert same.get_header("Authorization") == "x" and same.get_header("X-key") == "y"
+    assert other.get_header("Authorization") is None
+    assert other.get_header("X-key") is None
+
+
+def test_headers_download_uses_opener(tmp_path, monkeypatch) -> None:
+    import io
+    import urllib.request
+
+    seen = {}
+
+    class Op:
+        def open(self, req):
+            seen["h"] = dict(req.header_items())
+            return io.BytesIO(b"data")
+
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *a: Op())
+    s = DatabaseSync(
+        {
+            "url": "https://a.example/x",
+            "download_path": str(tmp_path),
+            "download_filename": "d",
+            "local_db_path": str(tmp_path / "l"),
+            "sql_query_numeric": "select 1",
+            "headers": {"Authorization": "t"},
+        }
+    )
+    s._retrieve("https://a.example/x", tmp_path / "out")
+    assert (tmp_path / "out").read_bytes() == b"data"
+    assert seen["h"]["Authorization"] == "t"

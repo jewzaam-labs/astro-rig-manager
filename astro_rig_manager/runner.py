@@ -28,7 +28,7 @@ def _phd2(s: dict[str, Any]) -> None:
         s.get("startup_timeout", 30),
     )
     if rc != 0:
-        print("Warning: PHD2 startup or device connection failed")
+        log.warning("Warning: PHD2 startup or device connection failed")
 
 
 def _spawn(s: dict[str, Any]) -> None:
@@ -96,7 +96,9 @@ class Runner:
             elif t == "mkdir":
                 _mkdir(s)
         except Exception as e:  # a bat never stops on a failed line
-            log.error("step %s failed: %s", t, e)
+            log.error(
+                "step %s failed: %s", t, type(e).__name__
+            )  # no str(e): may hold a URL
 
     def loop(self, steps: list[dict[str, Any]]) -> None:
         n = 0
@@ -114,7 +116,10 @@ class Runner:
         for s in steps:
             if s["type"] == "loop":
                 for b in s["steps"]:
-                    if b["type"] != "wait":
+                    if b["type"] not in (
+                        "wait",
+                        "loop",
+                    ):  # nested loops would never end
                         self.step(b)
                 return True
         log.error("no loop step in the config: nothing to sync")

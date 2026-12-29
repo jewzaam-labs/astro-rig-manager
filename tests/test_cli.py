@@ -56,3 +56,9 @@ def test_sync_logs_command(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(cli.Runner, "run", lambda self, s: got.append("RUN"))
     assert main(["sync-logs", "--config", str(f)]) == 0
     assert len(got) == 1 and got[0][0]["type"] == "loop"
+
+
+def test_check_missing_file_or_config_exit_one(tmp_path, monkeypatch) -> None:
+    assert main(["--config", str(tmp_path / "x.yaml"), "--check"]) == 1
+    monkeypatch.delenv("ASTRO_RIG_MANAGER_CONFIG", raising=False)
+    assert main(["--check"]) == 1
