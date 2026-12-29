@@ -13,7 +13,14 @@ continue after any failure, no readiness checks, no restarts, no metrics endpoin
 
 1. `cp config.example.yaml <private path>` and edit. The file is never created automatically.
 2. `astro-rig-manager --config <file>` runs the steps (path can come from `ASTRO_RIG_MANAGER_CONFIG`).
-   `--check` only validates the config. `${VAR}` is expanded; unknown variables stay as written.
+   Like the bat it never exits non-zero: a missing or unreadable config is logged and nothing runs;
+   an invalid step is logged and skipped, the rest runs. `--check` only validates (exit 1 on errors).
+   `${VAR}` is expanded; unknown variables stay as written.
+   `wait` is like `timeout /t`: on a Windows console a keypress ends it early; with no console it is a plain sleep.
+   Log backup on demand: `astro-rig-manager sync-logs --config <file>` runs the body of the config's
+   `loop` step once (same commands and destinations, waits skipped) and exits. It is a separate
+   process, so the running instance needs no change and keeps its own 300 s period. If it overlaps
+   the running loop, two xcopy runs may touch the same files (`/d` makes that harmless).
 3. Step types: `phd2` (port of start-phd2.py), `nina` (port of start-nina.py, with a `schedulerdb` program for copy-schedulerdb), `wait`, `spawn` (like `START /B`), `run` (foreground command, exit code ignored), `mkdir`, `loop` (forever).
 4. Dev: `make check PY_SYS=python` (Windows without `python3`). `phd2` needs `phd2client` installed.
 

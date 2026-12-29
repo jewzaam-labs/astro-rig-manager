@@ -71,3 +71,81 @@ def test_real_shell_run(tmp_path) -> None:
     Runner().step({"type": "run", "command": f'echo hi> "{f}"'})
     assert f.exists()
     assert subprocess  # keep import used
+
+
+def test_sync_logs_runs_loop_body_once_without_waits(monkeypatch) -> None:
+    got = []
+    monkeypatch.setattr(runner.subprocess, "run", lambda c, **k: got.append(c) or None)
+    waits = []
+    steps = [
+        {"type": "run", "command": "before"},
+        {
+            "type": "loop",
+            "steps": [
+                {"type": "run", "command": "xcopy1"},
+                {"type": "run", "command": "py"},
+                {"type": "wait", "seconds": 300},
+            ],
+        },
+    ]
+    assert Runner(sleep=waits.append).sync_logs(steps)
+    assert got == ["xcopy1", "py"] and waits == []
+
+
+def test_sync_logs_without_loop() -> None:
+    assert not Runner().sync_logs([{"type": "wait", "seconds": 1}])
+
+
+class FakeMsvcrt:
+    def __init__(self, press_after):
+        self.n = 0
+        self.press_after = press_after
+        self.got = False
+
+    def kbhit(self):
+        self.n += 1
+        return self.press_after is not None and self.n > self.press_after
+
+    def getch(self):
+        self.got = True
+
+
+def _tty(monkeypatch, value=True):
+    class In:
+        def isatty(self):
+            return value
+
+    monkeypatch.setattr(runner.sys, "stdin", In())
+
+
+def test_timeout_sleep_keypress_ends_wait(monkeypatch) -> None:
+    fake = FakeMsvcrt(press_after=2)
+    monkeypatch.setattr(runner, "msvcrt", fake)
+    _tty(monkeypatch)
+    monkeypatch.setattr(runner.time, "sleep", lambda s: None)
+    t0 = runner.time.monotonic()
+    runner.timeout_sleep(300)
+    assert fake.got and runner.time.monotonic() - t0 < 5
+
+
+def test_timeout_sleep_runs_full_without_key(monkeypatch) -> None:
+    fake = FakeMsvcrt(press_after=None)
+    monkeypatch.setattr(runner, "msvcrt", fake)
+    _tty(monkeypatch)
+    slept = []
+    monkeypatch.setattr(runner.time, "sleep", slept.append)
+    clock = iter(range(0, 1000))
+    monkeypatch.setattr(runner.time, "monotonic", lambda: next(clock) * 0.1)
+    runner.timeout_sleep(1)
+    assert not fake.got and slept
+
+
+def test_timeout_sleep_plain_without_console(monkeypatch) -> None:
+    slept = []
+    monkeypatch.setattr(runner.time, "sleep", slept.append)
+    monkeypatch.setattr(runner, "msvcrt", None)
+    runner.timeout_sleep(7)
+    _tty(monkeypatch, False)
+    monkeypatch.setattr(runner, "msvcrt", FakeMsvcrt(0))
+    runner.timeout_sleep(8)
+    assert slept == [7, 8]

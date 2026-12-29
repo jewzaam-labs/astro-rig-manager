@@ -1,6 +1,7 @@
 """Load and validate a rig config (YAML or JSON). Never auto-created.
 
 The config is an ordered list of steps that reproduces the rig's startup bat file.
+An invalid step is reported and skipped; the rest still runs.
 """
 
 from __future__ import annotations
@@ -87,20 +88,23 @@ def _check(errs: list[str], where: str, s: Any) -> None:
         )
 
 
-def parse(data: Any) -> list[dict[str, Any]]:
-    """Validate a raw mapping; return the expanded steps."""
+def parse(data: Any) -> tuple[list[dict[str, Any]], list[str]]:
+    """Return (valid expanded steps, errors). Invalid steps are dropped, not fatal."""
     if not isinstance(data, dict) or not isinstance(data.get("steps"), list):
         raise ConfigError("config must be a mapping with a 'steps' list")
     steps: list[dict[str, Any]] = _expand(data["steps"])
-    errs: list[str] = []
+    good: list[dict[str, Any]] = []
+    errors: list[str] = []
     for i, s in enumerate(steps):
+        errs: list[str] = []
         _check(errs, f"steps[{i}]", s)
-    if errs:
-        raise ConfigError("invalid config:\n  " + "\n  ".join(errs))
-    return steps
+        errors += errs
+        if not errs:
+            good.append(s)
+    return good, errors
 
 
-def load(path: str | Path) -> list[dict[str, Any]]:
+def load(path: str | Path) -> tuple[list[dict[str, Any]], list[str]]:
     p = Path(path)
     if not p.is_file():
         raise ConfigError(

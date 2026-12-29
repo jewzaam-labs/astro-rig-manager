@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import subprocess
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -45,10 +46,33 @@ def _mkdir(s: dict[str, Any]) -> None:
         Path(p).mkdir(parents=True, exist_ok=True)
 
 
+try:
+    import msvcrt
+except ImportError:  # not Windows
+    msvcrt = None  # type: ignore[assignment]
+
+
+def timeout_sleep(seconds: float) -> None:
+    """Like `timeout /t N`: a keypress ends the wait early.
+
+    Needs a Windows console (msvcrt and a tty stdin). Anywhere else (service,
+    redirected stdin, other OS) it is a plain sleep.
+    """
+    if msvcrt is None or not sys.stdin or not sys.stdin.isatty():
+        time.sleep(seconds)
+        return
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if msvcrt.kbhit():
+            msvcrt.getch()
+            return
+        time.sleep(min(0.1, max(0.0, end - time.monotonic())))
+
+
 class Runner:
     def __init__(
         self,
-        sleep: Callable[[float], None] = time.sleep,
+        sleep: Callable[[float], None] = timeout_sleep,
         max_loops: int | None = None,
     ) -> None:
         self.sleep = sleep
@@ -84,3 +108,14 @@ class Runner:
     def run(self, steps: list[dict[str, Any]]) -> None:
         for s in steps:
             self.step(s)
+
+    def sync_logs(self, steps: list[dict[str, Any]]) -> bool:
+        """Run the first loop's body once, without its waits. False if no loop."""
+        for s in steps:
+            if s["type"] == "loop":
+                for b in s["steps"]:
+                    if b["type"] != "wait":
+                        self.step(b)
+                return True
+        log.error("no loop step in the config: nothing to sync")
+        return False
