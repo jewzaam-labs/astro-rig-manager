@@ -8,16 +8,14 @@ Alloy config for metric shipping is described further down.
 
 ## Manager
 
-1. `cp config.example.yaml <private path>` and edit. The file is never created automatically.
-2. `astro-rig-manager --config <file> --check` validates. Without `--check` it runs.
-   The path can also come from `ASTRO_RIG_MANAGER_CONFIG`. `${VAR}` is expanded; unset is an error.
-3. A failed required component stops startup and exits 1. Optional ones are marked failed and startup continues.
-4. `can_terminate: false` (NINA, PHD2): the manager never terminates them on exit. Only `restart: true` components are restarted.
-5. `/metrics` (default `127.0.0.1:9190`): `astro_rig_manager_component_up{component}` and `astro_rig_manager_component_start_time_seconds{component}`.
-6. Dev: `make check PY_SYS=python` (Windows without `python3`).
+Reproduces `all-metrics-<rig>.bat` step by step from a config file: same order, fixed waits,
+continue after any failure, no readiness checks, no restarts, no metrics endpoint.
 
-Grafana Alloy config that reproduces what a rig's local Prometheus ships today.
-`config.alloy` is a credential-free template. Nothing secret lives in this repo.
+1. `cp config.example.yaml <private path>` and edit. The file is never created automatically.
+2. `astro-rig-manager --config <file>` runs the steps (path can come from `ASTRO_RIG_MANAGER_CONFIG`).
+   `--check` only validates the config. `${VAR}` is expanded; unknown variables stay as written.
+3. Step types: `phd2` (port of start-phd2.py), `nina` (port of start-nina.py, with a `schedulerdb` program for copy-schedulerdb), `wait`, `spawn` (like `START /B`), `run` (foreground command, exit code ignored), `mkdir`, `loop` (forever).
+4. Dev: `make check PY_SYS=python` (Windows without `python3`). `phd2` needs `phd2client` installed.
 
 ## Run
 

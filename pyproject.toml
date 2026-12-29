@@ -30,3 +30,16 @@ include = ["astro_rig_manager*"]
 
 [tool.mypy]
 strict = true
+
+[[tool.mypy.overrides]]
+module = "phd2client.*"
+ignore_missing_imports = true
+
+# Verbatim port of the rig's copy-schedulerdb.py; not retyped on purpose.
+[[tool.mypy.overrides]]
+module = "astro_rig_manager.schedulerdb"
+ignore_errors = true
+
+[[tool.mypy.overrides]]
+module = "astro_rig_manager.nina"
+disallow_untyped_calls = false
