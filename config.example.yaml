@@ -1,36 +1,45 @@
 # Template. Copy to a private path and edit; the working copy is never created
 # automatically. Pass it with --config or ASTRO_RIG_MANAGER_CONFIG.
-# ${VAR} is expanded from the environment; an unset variable is an error.
-rig: examplerig
-log_dir: ${LOCALAPPDATA}/astro-rig-manager/logs
-metrics:
-  bind: 127.0.0.1   # default; set a tailnet address only if you need remote scrape
-  port: 9190
-log: {max_bytes: 5000000, backups: 5}
-restart_backoff: {initial: 1, max: 60}   # seconds
-
-# Groups start in order. Within a group, components start in order.
-# A failed required component aborts startup with a non-zero exit.
-# ready.type: process (exact exe name) | tcp (host, port) | http (url)
-groups:
-  - name: guiding
-    components:
-      - name: phd2
-        command: ["${PROGRAMFILES}/PHDGuiding2/phd2.exe"]
-        ready: {type: tcp, port: 4400}
-        timeout: 60
-        can_terminate: false
-  - name: imaging
-    components:
-      - name: nina
-        command: ["${PROGRAMFILES}/N.I.N.A. - Nighttime Imaging 'N' Astronomy/NINA.exe", "-r"]
-        ready: {type: process, process: NINA.exe}
-        timeout: 120
-        can_terminate: false
-  - name: exporters
-    components:
-      - name: windows-exporter
-        command: ["${EXPORTERS_DIR}/windows_exporter.exe", "--telemetry.addr=:9182"]
-        ready: {type: http, url: "http://127.0.0.1:9182/metrics"}
-        required: false
-        restart: true
+# Mirrors all-metrics-<rig>.bat: steps run in order, a failed step is logged and
+# the next one still runs. ${VAR} is expanded from the environment.
+steps:
+  - {type: phd2, path: 'C:\Program Files (x86)\PHDGuiding2\phd2.exe', profile: EXAMPLE-PROFILE}
+  - {type: wait, seconds: 5}
+  - type: nina
+    skip_if_running: NINA.exe
+    programs:
+      - schedulerdb:    # copy-schedulerdb.py config; url is a placeholder, keep the real one private
+          url: https://example.invalid/schedulerdb.sqlite
+          download_path: C:/tmp
+          download_filename: schedulerdb.sqlite
+          local_db_path: ${LOCALAPPDATA}/NINA/SchedulerPlugin/schedulerdb.sqlite
+          sql_query_numeric: SELECT change_count FROM db_changes
+          max_retries: 20
+          retry_delay_seconds: 30
+      - path: 'C:\Program Files\N.I.N.A. - Nighttime Imaging ''N'' Astronomy\NINA.exe'
+        args: [-p, 00000000-0000-0000-0000-000000000000, -s, 'C:\path\to\Sequences\DEFAULT.json', -r]
+        foreground: false
+  - type: spawn
+    command: python GitHub\log-exporter\log-exporter.py --port 8002 --config GitHub\log-exporter\config\log-exporter-nina.yaml --logdir "${LOCALAPPDATA}\NINA\Logs" --logfileregex ".*\.log"
+  - {type: wait, seconds: 5}
+  - {type: spawn, command: phd2-exporter.exe --port 8012}
+  - {type: wait, seconds: 5}
+  - {type: spawn, command: 'windows_exporter-0.18.1-amd64.exe --collectors.enabled=cpu,cs,logical_disk,memory,net,os,process,service,system,tcp,thermalzone'}
+  - {type: wait, seconds: 5}
+  - {type: spawn, cwd: GitHub\alpaca-exporter, command: 'python src\alpaca-exporter.py --alpaca_base_url http://127.0.0.1:32330/api/v1 --port 8011 --discover'}
+  - type: mkdir
+    paths:
+      - ${DROPBOX}/Family Room/Astrophotography/Logs/NINA/${COMPUTERNAME}
+      - ${DROPBOX}/Family Room/Astrophotography/Logs/AutoFocus/${COMPUTERNAME}
+      - ${DROPBOX}/Family Room/Astrophotography/Logs/PHD2/${COMPUTERNAME}
+      - ${DROPBOX}/Family Room/Astrophotography/Logs/SchedulerPlugin/${COMPUTERNAME}
+      - ${DROPBOX}/Family Room/Astrophotography/Configuration/NINA/Profiles/${COMPUTERNAME}
+  - type: loop    # forever, as :loop in the bat
+    steps:
+      - {type: run, command: 'xcopy "${LOCALAPPDATA}\NINA\Logs\*" "${DROPBOX}\Family Room\Astrophotography\Logs\NINA\${COMPUTERNAME}\" /s /y /d'}
+      - {type: run, command: 'xcopy "${LOCALAPPDATA}\NINA\AutoFocus\*" "${DROPBOX}\Family Room\Astrophotography\Logs\AutoFocus\${COMPUTERNAME}\" /s /y /d'}
+      - {type: run, command: 'xcopy "C:\Users\${USERNAME}\Documents\PHD2\*" "${DROPBOX}\Family Room\Astrophotography\Logs\PHD2\${COMPUTERNAME}\" /s /y /d'}
+      - {type: run, command: 'xcopy "${LOCALAPPDATA}\NINA\SchedulerPlugin\Logs\*" "${DROPBOX}\Family Room\Astrophotography\Logs\NINA\SchedulerPlugin\${COMPUTERNAME}\" /s /y /d'}
+      - {type: run, command: 'xcopy "${LOCALAPPDATA}\NINA\Profiles\*" "${DROPBOX}\Family Room\Astrophotography\Configuration\NINA\Profiles\${COMPUTERNAME}\" /s /y /d'}
+      - {type: run, command: 'python "${DROPBOX}\Family Room\Astrophotography\Data\scripts\scheduledb-update-exposureplan-status.py"'}
+      - {type: wait, seconds: 300}
