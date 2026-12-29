@@ -84,7 +84,7 @@ def test_load_yaml_and_json(tmp_path) -> None:
     j.write_text(json.dumps(good()))
     assert len(load(j)[0]) == 6
     j.write_text("{")
-    with pytest.raises(ConfigError, match="cannot read"):
+    with pytest.raises(ConfigError, match="not valid JSON"):
         load(j)
 
 
@@ -93,3 +93,25 @@ def test_example_config_valid() -> None:
     assert errs == []
     assert [s["type"] for s in steps][:3] == ["phd2", "wait", "nina"]
     assert steps[-1]["type"] == "loop"
+
+
+def test_yaml_error_has_position_and_no_source(tmp_path) -> None:
+    f = tmp_path / "c.yaml"
+    f.write_text("steps:\n  - {type: run, command: 'TOPSECRET\n  - x: [\n")
+    with pytest.raises(ConfigError) as e:
+        load(f)
+    m = str(e.value)
+    assert "not valid YAML at line" in m and "column" in m
+    assert "TOPSECRET" not in m
+
+
+def test_json_and_decode_errors_no_source(tmp_path) -> None:
+    f = tmp_path / "c.json"
+    f.write_text('{"steps": TOPSECRET')
+    with pytest.raises(ConfigError) as e:
+        load(f)
+    assert "line 1" in str(e.value) and "TOPSECRET" not in str(e.value)
+    f.write_bytes(b"steps: \xff\xfe")
+    with pytest.raises(ConfigError) as e:
+        load(f)
+    assert "UnicodeDecodeError" in str(e.value)

@@ -51,7 +51,7 @@ def run_schedulerdb(cfg: dict[str, Any]) -> bool:
     except SystemExit as e:
         code = e.code if isinstance(e.code, int) else 1
     except Exception as e:
-        logger.error(f"Error starting program: {e}")
+        logger.error(f"Error starting program: {type(e).__name__}")
         return False
     if code != 0:
         logger.warning(f"Program exited with return code {code}")

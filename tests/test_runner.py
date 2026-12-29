@@ -26,10 +26,28 @@ def test_order_fixed_waits_and_continue_on_failure(monkeypatch) -> None:
     assert waits == [5, 5]
 
 
-def test_phd2_failure_warns(monkeypatch, capsys) -> None:
+def test_phd2_failure_warns(monkeypatch, caplog) -> None:
     monkeypatch.setattr(runner.phd2, "run", lambda *a: 1)
     Runner().step({"type": "phd2", "path": "p", "profile": "x"})
-    assert "PHD2 startup or device connection failed" in capsys.readouterr().out
+    assert "PHD2 startup or device connection failed" in caplog.text
+
+
+def test_step_error_logs_type_only(monkeypatch, caplog) -> None:
+    def boom(*a, **k):
+        raise OSError("https://secret.example/key=1")
+
+    monkeypatch.setattr(runner.subprocess, "Popen", boom)
+    Runner().step({"type": "spawn", "command": "a"})
+    assert "OSError" in caplog.text and "secret" not in caplog.text
+
+
+def test_sync_logs_skips_nested_loop(monkeypatch) -> None:
+    got = []
+    monkeypatch.setattr(runner.subprocess, "run", lambda c, **k: got.append(c))
+    inner = {"type": "loop", "steps": [{"type": "run", "command": "inner"}]}
+    steps = [{"type": "loop", "steps": [{"type": "run", "command": "a"}, inner]}]
+    assert Runner().sync_logs(steps)
+    assert got == ["a"]
 
 
 def test_failing_step_does_not_stop(monkeypatch) -> None:

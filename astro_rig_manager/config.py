@@ -115,6 +115,15 @@ def load(path: str | Path) -> tuple[list[dict[str, Any]], list[str]]:
     try:
         text = p.read_text(encoding="utf-8")
         data = json.loads(text) if p.suffix == ".json" else yaml.safe_load(text)
-    except (OSError, ValueError, yaml.YAMLError) as e:
-        raise ConfigError(f"cannot read {p}: {e}") from e
+    except yaml.YAMLError as e:
+        # Never echo str(e): it quotes source text, which may hold secrets.
+        m = getattr(e, "problem_mark", None)
+        where = f" at line {m.line + 1}, column {m.column + 1}" if m else ""
+        raise ConfigError(f"config is not valid YAML{where}") from None
+    except json.JSONDecodeError as e:
+        raise ConfigError(
+            f"config is not valid JSON at line {e.lineno}, column {e.colno}"
+        ) from None
+    except (OSError, ValueError) as e:
+        raise ConfigError(f"cannot read {p}: {type(e).__name__}") from None
     return parse(data)

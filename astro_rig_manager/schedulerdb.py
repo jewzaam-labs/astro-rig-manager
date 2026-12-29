@@ -17,8 +17,30 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
+
+
+class _StripHeadersOnCrossHost(urllib.request.HTTPRedirectHandler):
+    """Drop the configured headers when a redirect leaves the original host."""
+
+    def __init__(self, headers):
+        self._names = [h.capitalize() for h in headers]
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and urlparse(newurl).netloc != urlparse(req.full_url).netloc:
+            for n in self._names:
+                new.remove_header(n)
+        return new
+
+
+def _safe_reason(e):
+    """Describe a download error without echoing the URL (it is a bearer secret)."""
+    if isinstance(e, urllib.error.HTTPError):
+        return f"HTTP {e.code}"
+    return type(e).__name__
 
 
 class DatabaseSync:
@@ -50,7 +72,8 @@ class DatabaseSync:
             urllib.request.urlretrieve(url, filepath)
             return
         req = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(req) as r, open(filepath, "wb") as f:
+        opener = urllib.request.build_opener(_StripHeadersOnCrossHost(headers))
+        with opener.open(req) as r, open(filepath, "wb") as f:
             shutil.copyfileobj(r, f)
 
     def download_database(self) -> str:
@@ -78,13 +101,16 @@ class DatabaseSync:
                 return str(filepath)
             except urllib.error.URLError as e:
                 if attempt < max_retries:
-                    logger.warning(f"Network error: {e}")
+                    logger.warning(f"Network error: {_safe_reason(e)}")
                     continue
                 else:
-                    logger.error(f"Download failed after {max_retries} retries: {e}")
+                    logger.error(
+                        f"Download failed after {max_retries} retries: "
+                        f"{_safe_reason(e)}"
+                    )
                     sys.exit(1)
             except Exception as e:
-                logger.error(f"Download failed: {e}")
+                logger.error(f"Download failed: {type(e).__name__}")
                 sys.exit(1)
 
     def query_value(self, db_path: str, allow_missing_table: bool = False) -> float:

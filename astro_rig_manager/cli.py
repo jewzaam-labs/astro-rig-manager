@@ -1,4 +1,7 @@
-"""Command line entry point. Like the bat, it never exits non-zero."""
+"""Command line entry point.
+
+Like the bat, a run never exits non-zero. Only --check does, on config errors.
+"""
 
 from __future__ import annotations
 
@@ -29,12 +32,12 @@ def main(argv: list[str] | None = None) -> int:
         log.error(
             "no config: pass --config <file> or set %s. Running nothing.", ENV_VAR
         )
-        return 0
+        return 1 if args.check else 0
     try:
         steps, errors = load(args.config)
     except ConfigError as e:
         log.error("%s\nRunning nothing.", e)
-        return 0
+        return 1 if args.check else 0
     for err in errors:
         log.error("invalid config, step skipped: %s", err)
     if args.check:

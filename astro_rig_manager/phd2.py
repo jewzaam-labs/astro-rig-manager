@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 import socket
 import subprocess
 import threading
 import time
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 def is_phd2_running(phd2_path: str) -> bool:
@@ -22,20 +25,20 @@ def is_phd2_running(phd2_path: str) -> bool:
         )
         return exe_name in result.stdout
     except Exception as e:
-        print(f"Error checking if PHD2 is running: {e}")
+        logger.error(f"Error checking if PHD2 is running: {e}")
         return False
 
 
 def start_phd2(phd2_path: str) -> bool:
     if not Path(phd2_path).exists():
-        print(f"Error: PHD2 executable not found at: {phd2_path}")
+        logger.error(f"Error: PHD2 executable not found at: {phd2_path}")
         return False
     try:
-        print(f"Starting PHD2 from: {phd2_path}")
+        logger.info(f"Starting PHD2 from: {phd2_path}")
         subprocess.Popen([phd2_path], shell=True)
         return True
     except Exception as e:
-        print(f"Error starting PHD2: {e}")
+        logger.error(f"Error starting PHD2: {e}")
         return False
 
 
@@ -50,12 +53,12 @@ def wait_for_phd2_server(
             result = sock.connect_ex((host, port))
             sock.close()
             if result == 0:
-                print("PHD2 server is ready")
+                logger.info("PHD2 server is ready")
                 return True
         except Exception:
             pass
         time.sleep(1)
-    print(f"Timeout waiting for PHD2 server on {host}:{port}")
+    logger.error(f"Timeout waiting for PHD2 server on {host}:{port}")
     return False
 
 
@@ -83,22 +86,24 @@ def connect_equipment(
         finally:
             box["completed"] = True
 
-    print(f"Connecting equipment using profile: {profile_name} (timeout: {timeout}s)")
+    logger.info(
+        f"Connecting equipment using profile: {profile_name} (timeout: {timeout}s)"
+    )
     t = threading.Thread(target=_connect, daemon=True)
     t.start()
     t.join(timeout=timeout)
     if not box["completed"]:
-        print(
+        logger.warning(
             f"Warning: Equipment connection timed out after {timeout} seconds "
             "(popup may be blocking)"
         )
-        print("Continuing anyway - connection thread will be orphaned")
+        logger.info("Continuing anyway - connection thread will be orphaned")
         return True
     if box["success"]:
-        print("Equipment connection command sent successfully")
+        logger.info("Equipment connection command sent successfully")
         return True
     if box["exception"]:
-        print(f"Error connecting equipment: {box['exception']}")
+        logger.error(f"Error connecting equipment: {box['exception']}")
     return False
 
 
@@ -113,37 +118,37 @@ def run(
     try:
         from phd2client.guider import Guider, GuiderError
     except ImportError:
-        print(
+        logger.error(
             "Error: phd2client library not found. Install with: pip install phd2client"
         )
         return 1
 
     if not is_phd2_running(path):
         if not start_phd2(path):
-            print("Failed to start PHD2")
+            logger.error("Failed to start PHD2")
             return 1
         if not wait_for_phd2_server(host, port, startup_timeout):
-            print("PHD2 started but server not ready")
+            logger.error("PHD2 started but server not ready")
             return 1
     else:
-        print("PHD2 is already running")
+        logger.info("PHD2 is already running")
         if not wait_for_phd2_server(host, port, timeout=5):
-            print("Warning: PHD2 is running but server may not be ready")
+            logger.warning("Warning: PHD2 is running but server may not be ready")
 
     try:
-        print(f"Connecting to PHD2 at {host}")
+        logger.info(f"Connecting to PHD2 at {host}")
         try:
             guider = Guider(host, connect=True)
         except TypeError:
             guider = Guider(host)
             guider.Connect()
     except Exception as e:
-        print(f"Failed to connect to PHD2: {e}")
+        logger.error(f"Failed to connect to PHD2: {e}")
         return 1
 
     try:
         if not connect_equipment(guider, profile, GuiderError):
-            print("Failed to connect equipment")
+            logger.error("Failed to connect equipment")
             return 1
     finally:
         try:
@@ -151,5 +156,5 @@ def run(
                 guider.Disconnect()
         except Exception:
             pass
-    print("PHD2 is ready with equipment connected")
+    logger.info("PHD2 is ready with equipment connected")
     return 0

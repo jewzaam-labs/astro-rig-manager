@@ -159,3 +159,15 @@ def test_wait_server_open_and_timeout() -> None:
     assert phd2.wait_for_phd2_server("127.0.0.1", port, 2)
     s.close()
     assert not phd2.wait_for_phd2_server("127.0.0.1", port, 0)
+
+
+def test_messages_go_to_logging(monkeypatch, caplog, capsys) -> None:
+    import logging
+
+    install(monkeypatch, OkGuider)
+    monkeypatch.setattr(phd2, "is_phd2_running", lambda p: True)
+    monkeypatch.setattr(phd2, "wait_for_phd2_server", lambda *a, **k: True)
+    with caplog.at_level(logging.INFO):
+        assert phd2.run("p", "x") == 0
+    assert "PHD2 is ready with equipment connected" in caplog.text
+    assert capsys.readouterr().out == ""
