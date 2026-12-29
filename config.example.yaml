@@ -1,0 +1,36 @@
+# Template. Copy to a private path and edit; the working copy is never created
+# automatically. Pass it with --config or ASTRO_RIG_MANAGER_CONFIG.
+# ${VAR} is expanded from the environment; an unset variable is an error.
+rig: examplerig
+log_dir: ${LOCALAPPDATA}/astro-rig-manager/logs
+metrics:
+  bind: 127.0.0.1   # default; set a tailnet address only if you need remote scrape
+  port: 9190
+log: {max_bytes: 5000000, backups: 5}
+restart_backoff: {initial: 1, max: 60}   # seconds
+
+# Groups start in order. Within a group, components start in order.
+# A failed required component aborts startup with a non-zero exit.
+# ready.type: process (exact exe name) | tcp (host, port) | http (url)
+groups:
+  - name: guiding
+    components:
+      - name: phd2
+        command: ["${PROGRAMFILES}/PHDGuiding2/phd2.exe"]
+        ready: {type: tcp, port: 4400}
+        timeout: 60
+        can_terminate: false
+  - name: imaging
+    components:
+      - name: nina
+        command: ["${PROGRAMFILES}/N.I.N.A. - Nighttime Imaging 'N' Astronomy/NINA.exe", "-r"]
+        ready: {type: process, process: NINA.exe}
+        timeout: 120
+        can_terminate: false
+  - name: exporters
+    components:
+      - name: windows-exporter
+        command: ["${EXPORTERS_DIR}/windows_exporter.exe", "--telemetry.addr=:9182"]
+        ready: {type: http, url: "http://127.0.0.1:9182/metrics"}
+        required: false
+        restart: true
