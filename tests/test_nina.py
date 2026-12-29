@@ -60,14 +60,6 @@ def test_check_exception_is_not_running(monkeypatch) -> None:
     assert not nina.is_program_running("NINA.exe")
 
 
-def test_schedulerdb_unexpected_error(monkeypatch) -> None:
-    def boom(cfg):
-        raise ValueError("x")
-
-    monkeypatch.setattr(nina, "DatabaseSync", boom)
-    assert not nina.run_schedulerdb({})
-
-
 def test_schedulerdb_real_sync(tmp_path) -> None:
     def mk(p, n):
         c = sqlite3.connect(p)
@@ -96,3 +88,33 @@ def test_start_program_foreground_and_background(tmp_path, capsys) -> None:
     assert nina.start_program(sys.executable, ["-c", "pass"], False)
     assert nina.start_program(sys.executable, ["-c", "raise SystemExit(3)"], True)
     assert not nina.start_program(str(tmp_path / "missing.exe"), [], True)
+
+
+def test_unwritable_download_path_still_starts_nina(
+    tmp_path, monkeypatch, caplog
+) -> None:
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    monkeypatch.setattr(nina, "is_program_running", lambda n: False)
+    started = []
+    monkeypatch.setattr(
+        nina, "start_program", lambda p, a, f: started.append(p) or True
+    )
+    cfg = {
+        "url": "https://secret.example/k",
+        "download_path": str(blocker / "sub"),
+        "download_filename": "d",
+        "local_db_path": str(tmp_path / "l"),
+        "sql_query_numeric": "q",
+    }
+    rc = nina.run(step({"schedulerdb": cfg}, {"path": "NINA"}))
+    assert rc == 0 and started == ["NINA"]
+    assert "secret" not in caplog.text
+
+
+def test_schedulerdb_unexpected_error_continues(monkeypatch) -> None:
+    def boom(cfg):
+        raise ValueError("x")
+
+    monkeypatch.setattr(nina, "DatabaseSync", boom)
+    assert nina.run_schedulerdb({})

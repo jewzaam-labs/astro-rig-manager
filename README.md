@@ -18,7 +18,7 @@ continue after any failure, no readiness checks, no restarts, no metrics endpoin
    `${VAR}` is expanded; unknown variables stay as written.
    `wait` is like `timeout /t`: on a Windows console a keypress ends it early; with no console it is a plain sleep.
    Log backup on demand: `astro-rig-manager sync-logs --config <file>` runs the body of the config's
-   `loop` step once (same commands and destinations, waits and nested `loop` steps skipped) and exits. It is a separate
+   `loop` step once (same commands and destinations, waits and nested `loop` steps skipped) and exits 1 if there is nothing to sync (no config, or no `loop` step); a normal run always exits 0. It is a separate
    process, so the running instance needs no change and keeps its own 300 s period. If it overlaps
    the running loop, two xcopy runs may touch the same files (`/d` makes that harmless).
 3. Step types: `phd2` (port of start-phd2.py), `nina` (port of start-nina.py, with a `schedulerdb` program for copy-schedulerdb), `wait`, `spawn` (like `START /B`), `run` (foreground command, exit code ignored), `mkdir`, `loop` (forever).

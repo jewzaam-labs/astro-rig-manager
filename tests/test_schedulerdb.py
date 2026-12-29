@@ -191,3 +191,21 @@ def test_headers_download_uses_opener(tmp_path, monkeypatch) -> None:
     s._retrieve("https://a.example/x", tmp_path / "out")
     assert (tmp_path / "out").read_bytes() == b"data"
     assert seen["h"]["Authorization"] == "t"
+
+
+def test_redirect_strip_scheme_port_and_non_https() -> None:
+    import urllib.request
+
+    h = schedulerdb._StripHeadersOnCrossHost({"Authorization": "x"})
+    req = urllib.request.Request("https://a.example/p", headers={"Authorization": "x"})
+
+    def go(url):
+        return h.redirect_request(req, None, 302, "F", {}, url)
+
+    assert go("https://a.example:443/q").get_header("Authorization") == "x"
+    assert go("https://A.example/q").get_header("Authorization") == "x"
+    assert go("https://a.example:8443/q").get_header("Authorization") is None
+    assert go("http://a.example/q").get_header("Authorization") is None
+    plain = urllib.request.Request("http://a.example/p", headers={"Authorization": "x"})
+    same = h.redirect_request(plain, None, 302, "F", {}, "http://a.example/q")
+    assert same.get_header("Authorization") is None  # non-https target

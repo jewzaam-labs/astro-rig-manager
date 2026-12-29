@@ -1,6 +1,7 @@
 """Command line entry point.
 
-Like the bat, a run never exits non-zero. Only --check does, on config errors.
+Like the bat, a run never exits non-zero. Only --check and sync-logs do, when
+they cannot do their job.
 """
 
 from __future__ import annotations
@@ -32,12 +33,12 @@ def main(argv: list[str] | None = None) -> int:
         log.error(
             "no config: pass --config <file> or set %s. Running nothing.", ENV_VAR
         )
-        return 1 if args.check else 0
+        return 1 if args.check or args.command else 0
     try:
         steps, errors = load(args.config)
     except ConfigError as e:
         log.error("%s\nRunning nothing.", e)
-        return 1 if args.check else 0
+        return 1 if args.check or args.command else 0
     for err in errors:
         log.error("invalid config, step skipped: %s", err)
     if args.check:
@@ -45,7 +46,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if errors else 0
     try:
         if args.command == "sync-logs":
-            Runner().sync_logs(steps)
+            if not Runner().sync_logs(steps):
+                return 1  # nothing was synced
         else:
             Runner().run(steps)
     except KeyboardInterrupt:

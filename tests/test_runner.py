@@ -71,6 +71,29 @@ def test_run_ignores_exit_code(monkeypatch) -> None:
     assert got == [("xcopy", {"shell": True, "cwd": None, "check": False})]
 
 
+def test_logging_of_steps_and_nonzero_exit(monkeypatch, caplog, tmp_path) -> None:
+    import logging
+
+    class R:
+        returncode = 3
+
+    monkeypatch.setattr(runner.subprocess, "run", lambda c, **k: R())
+    monkeypatch.setattr(runner.subprocess, "Popen", lambda c, **k: None)
+    with caplog.at_level(logging.INFO):
+        r = Runner()
+        r.step({"type": "run", "command": "xcopy a b"})
+        r.step({"type": "spawn", "command": "exp --port 1"})
+        r.step({"type": "mkdir", "paths": [str(tmp_path / "m")]})
+        (
+            r.step({"type": "nina", "skip_if_running": "N", "programs": []})
+            if False
+            else None
+        )
+    t = caplog.text
+    assert "run step: xcopy a b" in t and "spawn step: exp --port 1" in t
+    assert "mkdir step" in t and "return code 3" in t
+
+
 def test_mkdir_and_loop_period(tmp_path) -> None:
     waits = []
     r = Runner(sleep=waits.append, max_loops=3)

@@ -4,6 +4,14 @@ import pytest
 
 from astro_rig_manager.config import ConfigError, load, parse
 
+DB = {
+    "url": "u",
+    "download_path": "d",
+    "download_filename": "f",
+    "local_db_path": "l",
+    "sql_query_numeric": "q",
+}
+
 
 def good() -> dict:
     return {
@@ -13,11 +21,17 @@ def good() -> dict:
             {
                 "type": "nina",
                 "skip_if_running": "NINA.exe",
-                "programs": [{"schedulerdb": {}}, {"path": "n", "args": ["-r"]}],
+                "programs": [{"schedulerdb": DB}, {"path": "n", "args": ["-r"]}],
             },
             {"type": "spawn", "command": "x"},
             {"type": "mkdir", "paths": ["a"]},
-            {"type": "loop", "steps": [{"type": "run", "command": "y"}]},
+            {
+                "type": "loop",
+                "steps": [
+                    {"type": "run", "command": "y"},
+                    {"type": "wait", "seconds": 300},
+                ],
+            },
         ]
     }
 
@@ -115,3 +129,55 @@ def test_json_and_decode_errors_no_source(tmp_path) -> None:
     with pytest.raises(ConfigError) as e:
         load(f)
     assert "UnicodeDecodeError" in str(e.value)
+
+
+def _db(**kw):
+    d = {
+        "url": "u",
+        "download_path": "d",
+        "download_filename": "f",
+        "local_db_path": "l",
+        "sql_query_numeric": "q",
+    }
+    d.update(kw)
+    return {
+        "steps": [
+            {"type": "nina", "skip_if_running": "N", "programs": [{"schedulerdb": d}]}
+        ]
+    }
+
+
+def test_schedulerdb_keys_and_types() -> None:
+    assert parse(_db())[1] == []
+    assert parse(_db(max_retries=20, retry_delay_seconds=30))[1] == []
+    for bad in (
+        {"url": ""},
+        {"max_retries": "x"},
+        {"retry_delay_seconds": -1},
+        {"max_retries": True},
+    ):
+        steps, errs = parse(_db(**bad))
+        assert steps == [] and errs
+
+
+def test_nina_foreground_must_be_bool() -> None:
+    d = {
+        "steps": [
+            {
+                "type": "nina",
+                "skip_if_running": "N",
+                "programs": [{"path": "p", "foreground": "no"}],
+            }
+        ]
+    }
+    steps, errs = parse(d)
+    assert steps == [] and "foreground" in errs[0]
+
+
+def test_loop_needs_positive_wait() -> None:
+    run = {"type": "run", "command": "x"}
+    for body in ([run], [run, {"type": "wait", "seconds": 0}]):
+        steps, errs = parse({"steps": [{"type": "loop", "steps": body}]})
+        assert steps == [] and "wait" in errs[0]
+    ok = {"steps": [{"type": "loop", "steps": [run, {"type": "wait", "seconds": 300}]}]}
+    assert parse(ok)[1] == []

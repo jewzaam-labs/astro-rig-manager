@@ -37,8 +37,11 @@ def _spawn(s: dict[str, Any]) -> None:
 
 
 def _run(s: dict[str, Any]) -> None:
-    """Foreground command; its exit code is ignored."""
-    subprocess.run(s["command"], shell=True, cwd=s.get("cwd") or None, check=False)
+    """Foreground command; a non-zero exit code is logged, nothing more."""
+    r = subprocess.run(s["command"], shell=True, cwd=s.get("cwd") or None, check=False)
+    rc = getattr(r, "returncode", 0)
+    if rc:
+        log.warning("run step exited with return code %s: %s", rc, s["command"])
 
 
 def _mkdir(s: dict[str, Any]) -> None:
@@ -80,6 +83,10 @@ class Runner:
 
     def step(self, s: dict[str, Any]) -> None:
         t = s["type"]
+        if t in ("run", "spawn"):
+            log.info("%s step: %s", t, s["command"])
+        elif t == "mkdir":
+            log.info("mkdir step: %s", ", ".join(s["paths"]))
         try:
             if t == "wait":
                 self.sleep(s["seconds"])
