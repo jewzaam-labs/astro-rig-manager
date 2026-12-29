@@ -49,7 +49,7 @@ def run_schedulerdb(cfg: dict[str, Any]) -> bool:
     try:
         DatabaseSync(cfg).sync_databases()
     except SystemExit as e:
-        code = e.code if isinstance(e.code, int) else 1
+        code = 0 if e.code is None else e.code if isinstance(e.code, int) else 1
     except Exception as e:
         # Like a crashed copy-schedulerdb.py: warn and carry on to NINA.
         logger.warning(f"Program exited with return code 1 ({type(e).__name__})")

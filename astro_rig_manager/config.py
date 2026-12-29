@@ -70,6 +70,8 @@ def _schedulerdb(errs: list[str], where: str, c: dict[str, Any]) -> None:
         v = c.get(k)
         if k in c and (isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0):
             errs.append(f"{where}.{k}: must be a number >= 0")
+        elif k == "max_retries" and isinstance(v, float):
+            errs.append(f"{where}.{k}: must be a whole number")
 
 
 def _nina(errs: list[str], where: str, s: dict[str, Any]) -> None:

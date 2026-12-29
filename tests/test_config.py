@@ -156,6 +156,7 @@ def test_schedulerdb_keys_and_types() -> None:
         {"max_retries": "x"},
         {"retry_delay_seconds": -1},
         {"max_retries": True},
+        {"max_retries": 2.5},
     ):
         steps, errs = parse(_db(**bad))
         assert steps == [] and errs
