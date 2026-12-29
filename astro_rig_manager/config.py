@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -18,8 +19,22 @@ class ConfigError(Exception):
     """Raised with a message that names the fix."""
 
 
+_UNSET = re.compile(r"\$\{([^}]*)\}")
+
+
+def _unset(value: Any) -> list[str]:
+    """Names of ${VAR} still present after expansion (i.e. not set)."""
+    if isinstance(value, str):
+        return _UNSET.findall(value)
+    if isinstance(value, list):
+        return [n for v in value for n in _unset(v)]
+    if isinstance(value, dict):
+        return [n for v in value.values() for n in _unset(v)]
+    return []
+
+
 def _expand(value: Any) -> Any:
-    """Like cmd: expand variables, leave unknown ones as written."""
+    """Expand ${VAR} from the environment (unset ones are reported by parse)."""
     if isinstance(value, str):
         return os.path.expandvars(value)
     if isinstance(value, list):
@@ -67,7 +82,8 @@ def _nina(errs: list[str], where: str, s: dict[str, Any]) -> None:
         w = f"{where}.programs[{i}]"
         if not isinstance(p, dict) or not ("path" in p or "schedulerdb" in p):
             errs.append(f"{w}: must be a mapping with 'path' or 'schedulerdb'")
-        elif "path" in p:
+            continue
+        if "path" in p:
             _req_str(errs, w, p, "path")
             if "args" in p:
                 _str_list(errs, f"{w}.args", p["args"])
@@ -127,7 +143,10 @@ def parse(data: Any) -> tuple[list[dict[str, Any]], list[str]]:
     good: list[dict[str, Any]] = []
     errors: list[str] = []
     for i, s in enumerate(steps):
-        errs: list[str] = []
+        errs: list[str] = [
+            f"steps[{i}]: environment variable {n} is not set"
+            for n in dict.fromkeys(_unset(s))
+        ]
         _check(errs, f"steps[{i}]", s)
         errors += errs
         if not errs:

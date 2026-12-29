@@ -77,11 +77,10 @@ def test_structure_errors() -> None:
     assert len(errs) == 3 and len(steps) == 4  # bad steps dropped, rest kept
 
 
-def test_env_expansion_and_unset_left_as_is(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_env_expansion(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("RIGX", "/data")
-    monkeypatch.delenv("NOPE_UNSET", raising=False)
-    d = {"steps": [{"type": "run", "command": "${RIGX}/a ${NOPE_UNSET}"}]}
-    assert parse(d)[0][0]["command"] == "/data/a ${NOPE_UNSET}"
+    d = {"steps": [{"type": "run", "command": "${RIGX}/a"}]}
+    assert parse(d)[0][0]["command"] == "/data/a"
 
 
 def test_missing_file_names_fix(tmp_path) -> None:
@@ -102,7 +101,9 @@ def test_load_yaml_and_json(tmp_path) -> None:
         load(j)
 
 
-def test_example_config_valid() -> None:
+def test_example_config_valid(monkeypatch: pytest.MonkeyPatch) -> None:
+    for v in ("LOCALAPPDATA", "DROPBOX", "COMPUTERNAME", "USERNAME"):
+        monkeypatch.setenv(v, "x")
     steps, errs = load("config.example.yaml")
     assert errs == []
     assert [s["type"] for s in steps][:3] == ["phd2", "wait", "nina"]
@@ -181,3 +182,29 @@ def test_loop_needs_positive_wait() -> None:
         assert steps == [] and "wait" in errs[0]
     ok = {"steps": [{"type": "loop", "steps": [run, {"type": "wait", "seconds": 300}]}]}
     assert parse(ok)[1] == []
+
+
+def test_nina_non_mapping_program_rejected_others_kept() -> None:
+    for bad in (None, 5):
+        d = {
+            "steps": [
+                {"type": "nina", "skip_if_running": "N", "programs": [bad]},
+                {"type": "wait", "seconds": 1},
+            ]
+        }
+        steps, errs = parse(d)
+        assert [s["type"] for s in steps] == ["wait"]
+        assert len(errs) == 1 and "must be a mapping" in errs[0]
+
+
+def test_unset_var_names_variable_and_skips_step(monkeypatch) -> None:
+    monkeypatch.delenv("NOPE_UNSET", raising=False)
+    d = {
+        "steps": [
+            {"type": "run", "command": "x ${NOPE_UNSET}"},
+            {"type": "wait", "seconds": 1},
+        ]
+    }
+    steps, errs = parse(d)
+    assert [s["type"] for s in steps] == ["wait"]
+    assert errs == ["steps[0]: environment variable NOPE_UNSET is not set"]
