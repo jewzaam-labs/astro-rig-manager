@@ -1,13 +1,14 @@
-import os
-import shutil
 import sqlite3
+import urllib.error
 
 import pytest
 
-from astro_rig_manager.schedulerdb import SyncResult, sync
+from astro_rig_manager import schedulerdb
+from astro_rig_manager.schedulerdb import DatabaseSync
 
 
 def make_db(path, count, table=True):
+    path.parent.mkdir(parents=True, exist_ok=True)
     c = sqlite3.connect(path)
     if table:
         c.execute("CREATE TABLE db_changes (change_count INTEGER)")
@@ -18,23 +19,6 @@ def make_db(path, count, table=True):
     c.close()
 
 
-def fake_fetch_from(src):
-    def f(url, dest, timeout, headers):
-        shutil.copyfile(src, dest)
-    return f
-
-
-@pytest.fixture
-def paths(tmp_path):
-    return str(tmp_path / "remote.db"), str(tmp_path / "local" / "s.db")
-
-
-def run(remote, local, **kw):
-    kw.setdefault("fetch", fake_fetch_from(remote))
-    kw.setdefault("nina_running", lambda: False)
-    return sync("https://x/secret", local, **kw)
-
-
 def val(path):
     c = sqlite3.connect(path)
     try:
@@ -43,104 +27,91 @@ def val(path):
         c.close()
 
 
-def test_remote_higher_replaces_and_keeps_bak(paths):
-    remote, local = paths
-    os.makedirs(os.path.dirname(local))
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    remote = tmp_path / "remote.db"
+    sleeps = []
+    monkeypatch.setattr(schedulerdb.time, "sleep", sleeps.append)
+
+    def retrieve(url, dest):
+        import shutil
+        shutil.copyfile(remote, dest)
+
+    monkeypatch.setattr(schedulerdb.urllib.request, "urlretrieve", retrieve)
+    cfg = {
+        "url": "https://example.invalid/x", "download_path": str(tmp_path / "dl"),
+        "download_filename": "s.db", "local_db_path": str(tmp_path / "local" / "s.db"),
+        "sql_query_numeric": "SELECT change_count FROM db_changes",
+        "retry_delay_seconds": 30, "max_retries": 20,
+    }
+    return tmp_path, remote, cfg, sleeps
+
+
+def test_remote_higher_replaces(env):
+    tmp, remote, cfg, _ = env
     make_db(remote, 5)
-    make_db(local, 3)
-    assert run(remote, local) is SyncResult.UPDATED
-    assert val(local) == 5 and val(local + ".bak") == 3
-    assert not os.path.exists(local + ".download")
+    make_db(tmp / "local" / "s.db", 3)
+    DatabaseSync(cfg).sync_databases()
+    assert val(cfg["local_db_path"]) == 5
 
 
-def test_equal_or_lower_keeps_local(paths):
-    remote, local = paths
-    os.makedirs(os.path.dirname(local))
+def test_equal_keeps_local(env):
+    tmp, remote, cfg, _ = env
     make_db(remote, 3)
-    make_db(local, 3)
-    assert run(remote, local) is SyncResult.UP_TO_DATE
-    assert val(local) == 3 and not os.path.exists(local + ".bak")
+    make_db(tmp / "local" / "s.db", 3)
+    DatabaseSync(cfg).sync_databases()
+    assert val(cfg["local_db_path"]) == 3
 
 
-def test_no_local_creates(paths):
-    remote, local = paths
+def test_missing_local_copies(env):
+    _, remote, cfg, _ = env
     make_db(remote, 2)
-    assert run(remote, local) is SyncResult.UPDATED
-    assert val(local) == 2
+    DatabaseSync(cfg).sync_databases()
+    assert val(cfg["local_db_path"]) == 2
 
 
-def test_local_missing_table_is_zero(paths):
-    remote, local = paths
-    os.makedirs(os.path.dirname(local))
+def test_local_missing_table_is_zero(env):
+    tmp, remote, cfg, _ = env
     make_db(remote, 1)
-    make_db(local, 0, table=False)
-    assert run(remote, local) is SyncResult.UPDATED
+    make_db(tmp / "local" / "s.db", 0, table=False)
+    DatabaseSync(cfg).sync_databases()
+    assert val(cfg["local_db_path"]) == 1
 
 
-def test_nina_running_refuses_before_download(paths):
-    remote, local = paths
-    make_db(remote, 9)
-    calls = []
-    r = run(remote, local, nina_running=lambda: True, fetch=lambda *a: calls.append(a))
-    assert r is SyncResult.NINA_RUNNING and not calls and not os.path.exists(local)
+def test_old_download_deleted_first(env):
+    tmp, remote, cfg, _ = env
+    make_db(remote, 1)
+    old = tmp / "dl" / "s.db"
+    old.parent.mkdir()
+    old.write_text("stale")
+    DatabaseSync(cfg).sync_databases()
+    assert val(old) == 1
 
 
-def test_nina_starts_during_download_refuses_swap(paths):
-    remote, local = paths
-    os.makedirs(os.path.dirname(local))
-    make_db(remote, 9)
-    make_db(local, 1)
-    answers = iter([False, True])
-    assert run(remote, local, nina_running=lambda: next(answers)) is SyncResult.NINA_RUNNING
-    assert val(local) == 1
+def test_offline_retries_20_times_30s_then_exit1(env, monkeypatch):
+    tmp, remote, cfg, sleeps = env
+    make_db(tmp / "local" / "s.db", 1)
+
+    def down(url, dest):
+        raise urllib.error.URLError("down")
+
+    monkeypatch.setattr(schedulerdb.urllib.request, "urlretrieve", down)
+    with pytest.raises(SystemExit) as e:
+        DatabaseSync(cfg).sync_databases()
+    assert e.value.code == 1 and sleeps == [30] * 20
+    assert val(cfg["local_db_path"]) == 1
 
 
-def test_offline_capped_and_local_untouched(paths):
-    remote, local = paths
-    os.makedirs(os.path.dirname(local))
-    make_db(local, 1)
-    t = [0.0]
-
-    def boom(*a):
-        raise OSError("down")
-
-    def sleep(s):
-        t[0] += s
-
-    r = run(remote, local, fetch=boom, clock=lambda: t[0], sleep=sleep)
-    assert r is SyncResult.OFFLINE and t[0] <= 60 and val(local) == 1
+def test_missing_config_exits(env):
+    _, _, cfg, _ = env
+    del cfg["url"]
+    with pytest.raises(SystemExit):
+        DatabaseSync(cfg)
 
 
-def test_corrupt_download_keeps_local(paths):
-    remote, local = paths
-    os.makedirs(os.path.dirname(local))
-    make_db(local, 1)
-    with open(remote, "wb") as f:
-        f.write(b"not a database" * 100)
-    assert run(remote, local) is SyncResult.INVALID_DOWNLOAD
-    assert val(local) == 1 and not os.path.exists(local + ".download")
-
-
-def test_download_without_version_table_invalid(paths):
-    remote, local = paths
-    make_db(remote, 0, table=False)
-    assert run(remote, local) is SyncResult.INVALID_DOWNLOAD
-    assert not os.path.exists(local)
-
-
-def test_swap_failure_restores_local(paths, monkeypatch):
-    remote, local = paths
-    os.makedirs(os.path.dirname(local))
-    make_db(remote, 9)
-    make_db(local, 1)
-    real = os.replace
-
-    def flaky(a, b):
-        if a.endswith(".download"):
-            raise OSError("locked")
-        real(a, b)
-
-    monkeypatch.setattr(os, "replace", flaky)
-    assert run(remote, local) is SyncResult.ERROR
-    monkeypatch.undo()
-    assert val(local) == 1
+def test_bad_query_result_exits(env):
+    _, remote, cfg, _ = env
+    make_db(remote, 1)
+    cfg["sql_query_numeric"] = "SELECT 1 UNION SELECT 2"
+    with pytest.raises(SystemExit):
+        DatabaseSync(cfg).sync_databases()

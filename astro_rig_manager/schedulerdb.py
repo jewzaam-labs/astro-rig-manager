@@ -1,132 +1,145 @@
-"""Scheduler DB sync: replace the local DB with the remote one when remote change_count is higher.
+"""Port of the rig's copy-schedulerdb.py, behaviour unchanged.
 
-Port of the rig's copy-schedulerdb.py. Differences: 60 s total offline cap, download to a temp
-file, sqlite verification, atomic swap with one .bak, refuses while NINA runs, enum result.
-Stdlib only. The URL (a bearer credential) is never logged or put in an exception message.
+Downloads a database, compares one numeric value (change_count) in the download and in the
+local DB, and replaces the local DB with a plain copy if the download is larger.
+Differences from the original: config comes as a dict (url and local_db_path from the caller),
+optional "headers" for the download, no URL in the log. Failures log an error and sys.exit(1).
+Skipping the sync while NINA runs is the caller's job (as in start-nina.py).
 """
-import enum
+
 import logging
 import os
 import shutil
 import sqlite3
+import sys
 import time
+import urllib.error
 import urllib.request
+from pathlib import Path
 
-log = logging.getLogger(__name__)
-
-DEFAULT_QUERY = "SELECT change_count FROM db_changes"
-
-
-class SyncResult(enum.Enum):
-    UPDATED = "updated"  # local replaced (or created) from remote
-    UP_TO_DATE = "up_to_date"  # local >= remote, kept
-    OFFLINE = "offline"  # no download within the time cap, local untouched
-    NINA_RUNNING = "nina_running"  # swap refused, local untouched
-    INVALID_DOWNLOAD = "invalid_download"  # remote failed the sqlite/version check, local untouched
-    ERROR = "error"  # local unreadable or swap failed, see log
-
-    @property
-    def ok(self):
-        return self in (SyncResult.UPDATED, SyncResult.UP_TO_DATE)
+logger = logging.getLogger(__name__)
 
 
-def _fetch(url, dest, timeout, headers):
-    req = urllib.request.Request(url, headers=headers or {})
-    with urllib.request.urlopen(req, timeout=timeout) as r, open(dest, "wb") as f:
-        shutil.copyfileobj(r, f)
+class DatabaseSync:
+    def __init__(self, config: dict):
+        self.config = dict(config)
+        for key in ['download_path', 'local_db_path']:
+            if key in self.config:
+                self.config[key] = os.path.expandvars(self.config[key])
+        self._validate_config()
 
+    def _validate_config(self):
+        required = ['url', 'download_path', 'download_filename', 'local_db_path', 'sql_query_numeric']
+        missing = [key for key in required if not self.config.get(key)]
+        if missing:
+            logger.error(f"Missing required configuration: {', '.join(missing)}")
+            sys.exit(1)
+        self.config.setdefault('retry_delay_seconds', 5)
+        self.config.setdefault('max_retries', 30)
 
-def read_version(path, query=DEFAULT_QUERY, missing_ok=False):
-    """Integrity-check the DB and return the single numeric value of query.
+    def _retrieve(self, url, filepath):
+        headers = self.config.get('headers')
+        if not headers:
+            urllib.request.urlretrieve(url, filepath)
+            return
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req) as r, open(filepath, 'wb') as f:
+            shutil.copyfileobj(r, f)
 
-    Raises sqlite3.Error/ValueError when bad. missing_ok: absent table/column counts as 0.
-    """
-    conn = sqlite3.connect(path)
-    try:
-        if conn.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
-            raise ValueError("integrity_check failed")
+    def download_database(self) -> str:
+        download_dir = Path(self.config['download_path'])
+        download_dir.mkdir(parents=True, exist_ok=True)
+
+        filepath = download_dir / self.config['download_filename']
+
+        if filepath.exists():
+            logger.info(f"Removing existing file: {filepath}")
+            filepath.unlink()
+
+        max_retries = self.config['max_retries']
+        retry_delay = self.config['retry_delay_seconds']
+
+        for attempt in range(max_retries + 1):
+            if attempt > 0:
+                logger.info(f"Retry {attempt}/{max_retries} after {retry_delay}s")
+                time.sleep(retry_delay)
+
+            logger.info("Downloading")
+            try:
+                self._retrieve(self.config['url'], filepath)
+                logger.info(f"Downloaded to {filepath}")
+                return str(filepath)
+            except urllib.error.URLError as e:
+                if attempt < max_retries:
+                    logger.warning(f"Network error: {e}")
+                    continue
+                else:
+                    logger.error(f"Download failed after {max_retries} retries: {e}")
+                    sys.exit(1)
+            except Exception as e:
+                logger.error(f"Download failed: {e}")
+                sys.exit(1)
+
+    def query_value(self, db_path: str, allow_missing_table: bool = False) -> float:
+        if not os.path.exists(db_path):
+            logger.error(f"Database file not found: {db_path}")
+            sys.exit(1)
+
         try:
-            rows = conn.execute(query).fetchall()
-        except sqlite3.OperationalError as e:
-            if missing_ok and ("no such table" in str(e) or "no such column" in str(e)):
+            conn = sqlite3.connect(db_path)
+            cursor = conn.cursor()
+            cursor.execute(self.config['sql_query_numeric'])
+            result = cursor.fetchall()
+            conn.close()
+
+            if len(result) != 1:
+                logger.error(f"Query returned {len(result)} rows, expected 1")
+                sys.exit(1)
+
+            if len(result[0]) != 1:
+                logger.error(f"Query returned {len(result[0])} columns, expected 1")
+                sys.exit(1)
+
+            value = result[0][0]
+            if value is None:
+                logger.error("Query returned NULL value")
+                sys.exit(1)
+
+            try:
+                return float(value)
+            except (ValueError, TypeError):
+                logger.error(f"Query value '{value}' cannot be converted to number")
+                sys.exit(1)
+
+        except sqlite3.Error as e:
+            error_msg = str(e).lower()
+            if allow_missing_table and ('no such table' in error_msg or 'no such column' in error_msg):
+                logger.info("Table/column not found in local database, treating as 0")
                 return 0.0
-            raise
-    finally:
-        conn.close()
-    if len(rows) != 1 or len(rows[0]) != 1 or rows[0][0] is None:
-        raise ValueError("version query must return exactly one non-null value")
-    return float(rows[0][0])
+            logger.error(f"Database query failed: {e}")
+            sys.exit(1)
 
+    def sync_databases(self):
+        downloaded_path = self.download_database()
 
-def _download(url, tmp, cap, retry_delay, fetch, headers, clock, sleep):
-    """Retry until success or `cap` seconds total. True on success."""
-    deadline = clock() + cap
-    while True:
-        remaining = deadline - clock()
-        if remaining <= 0:
-            return False
-        try:
-            fetch(url, tmp, remaining, headers)
-            return True
-        except Exception as e:  # network, HTTP, timeout, disk; never log the url
-            log.warning("download failed: %s", type(e).__name__)
-        if deadline - clock() <= retry_delay:
-            return False
-        sleep(retry_delay)
+        logger.info(f"Querying downloaded database: {downloaded_path}")
+        downloaded_value = self.query_value(downloaded_path)
+        logger.info(f"Downloaded value: {downloaded_value}")
 
+        local_path = self.config['local_db_path']
+        if not os.path.exists(local_path):
+            logger.info("Local database not found, copying downloaded database")
+            Path(local_path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(downloaded_path, local_path)
+            logger.info(f"Copied to {local_path}")
+        else:
+            logger.info(f"Querying local database: {local_path}")
+            local_value = self.query_value(local_path, allow_missing_table=True)
+            logger.info(f"Local value: {local_value}")
 
-def sync(url, local_path, nina_running, *, headers=None, query=DEFAULT_QUERY,
-         offline_cap=60.0, retry_delay=5.0,
-         fetch=_fetch, clock=time.monotonic, sleep=time.sleep):
-    """Sync local_path from url. nina_running: callable -> bool. Returns SyncResult."""
-    if nina_running():
-        log.warning("NINA running, not syncing")
-        return SyncResult.NINA_RUNNING
-    tmp = local_path + ".download"
-    bak = local_path + ".bak"
-    try:
-        os.makedirs(os.path.dirname(os.path.abspath(local_path)), exist_ok=True)
-        if not _download(url, tmp, offline_cap, retry_delay, fetch, headers, clock, sleep):
-            return SyncResult.OFFLINE
-        try:
-            remote = read_version(tmp, query)
-        except (sqlite3.Error, ValueError) as e:
-            log.error("downloaded DB invalid: %s", e)
-            return SyncResult.INVALID_DOWNLOAD
-        have_local = os.path.exists(local_path)
-        if have_local:
-            try:
-                local = read_version(local_path, query, missing_ok=True)
-            except (sqlite3.Error, ValueError) as e:
-                log.error("local DB unreadable, not replacing: %s", e)
-                return SyncResult.ERROR
-            if remote <= local:
-                log.info("local %s >= remote %s, keeping local", local, remote)
-                return SyncResult.UP_TO_DATE
-        if nina_running():  # NINA may have started during the download
-            return SyncResult.NINA_RUNNING
-        if have_local:
-            os.replace(local_path, bak)
-        try:
-            os.replace(tmp, local_path)
-        except OSError:
-            if have_local:
-                os.replace(bak, local_path)
-            raise
-        for ext in ("-wal", "-shm"):  # stale sidecars would corrupt the new file
-            try:
-                os.remove(local_path + ext)
-            except FileNotFoundError:
-                pass
-        log.info("local replaced, remote version %s", remote)
-        return SyncResult.UPDATED
-    except OSError as e:
-        log.error("sync failed: %s", e)
-        return SyncResult.ERROR
-    finally:
-        try:
-            os.remove(tmp)
-        except FileNotFoundError:
-            pass
-        except OSError:
-            pass
+            if downloaded_value > local_value:
+                logger.info(f"Downloaded value ({downloaded_value}) > local value ({local_value}), replacing")
+                shutil.copy2(downloaded_path, local_path)
+                logger.info(f"Replaced local database at {local_path}")
+            else:
+                logger.info(f"Local value ({local_value}) >= downloaded value ({downloaded_value}), keeping local")
